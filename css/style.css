@@ -1180,3 +1180,11 @@ img {
 .bouquet-reopen.visible {
   display: block;
 }
+
+.bouquet-hint {
+  font-family: var(--letter-font);
+  font-size: 1rem;
+  color: var(--cream);
+  opacity: .7;
+  margin-bottom: 8px;
+}
