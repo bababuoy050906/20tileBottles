@@ -330,7 +330,9 @@ function preparePhotos() {
 
     image.alt = `Memory photograph ${index + 1}`;
 
-    image.loading = "lazy";
+    // Thumbnails are drawn on the canvas, so they must load right away.
+    // (loading="lazy" on a detached Image can leave it unloaded.)
+    image.loading = "eager";
 
     loadImageWithFallback(
       image,
@@ -987,31 +989,87 @@ envelopeButton.addEventListener("click", enableDeviceMotion, {
 
 
 /* ==========================================
-   TILE CLICK DETECTION
+   TILE TAP DETECTION
+
+   Matter.js calls preventDefault() on touch events,
+   which stops the browser from ever sending a "click"
+   on phones. Pointer events are not affected, so a
+   tap is detected here: pointerdown + pointerup that
+   barely moved. Dragging a tile will not open it.
    ========================================== */
 
-canvas.addEventListener("click", event => {
+let tapStart = null;
 
-  if (!engine) return;
+function findTileAt(x, y) {
+
+  let best = null;
+  let bestDistance = Infinity;
+
+  bottleBodies.forEach(body => {
+
+    const size = body.bounds.max.x - body.bounds.min.x;
+
+    // Forgiving hit area so small tiles are easy to tap.
+    const reach = size * 0.62 + 6;
+
+    const dx = body.position.x - x;
+    const dy = body.position.y - y;
+
+    const distance = Math.sqrt(dx * dx + dy * dy);
+
+    if (distance <= reach && distance < bestDistance) {
+      best = body;
+      bestDistance = distance;
+    }
+
+  });
+
+  return best;
+
+}
+
+canvas.addEventListener("pointerdown", event => {
+
+  tapStart = {
+    x: event.clientX,
+    y: event.clientY,
+    time: performance.now(),
+    id: event.pointerId
+  };
+
+});
+
+canvas.addEventListener("pointerup", event => {
+
+  if (!engine || !tapStart || tapStart.id !== event.pointerId) return;
+
+  const moved = Math.hypot(
+    event.clientX - tapStart.x,
+    event.clientY - tapStart.y
+  );
+
+  const duration = performance.now() - tapStart.time;
+
+  tapStart = null;
+
+  // Treat as a tap only if the finger/mouse barely moved.
+  if (moved > 12 || duration > 700) return;
 
   const rect = canvas.getBoundingClientRect();
 
-  const point = {
-    x: event.clientX - rect.left,
-    y: event.clientY - rect.top
-  };
-
-  const bodies = Query.point(
-    bottleBodies,
-    point
+  const body = findTileAt(
+    event.clientX - rect.left,
+    event.clientY - rect.top
   );
 
-  if (!bodies.length) return;
+  if (!body) return;
 
-  const index = bodies[0].plugin.photoIndex;
+  openLightbox(body.plugin.photoIndex);
 
-  openLightbox(index);
+});
 
+canvas.addEventListener("pointercancel", () => {
+  tapStart = null;
 });
 
 
@@ -1054,10 +1112,18 @@ function openLightbox(index) {
 
   document.body.style.overflow = "hidden";
 
-  lightboxClose.focus();
+  // Focus on the next tick: the lightbox is still visibility:hidden
+  // during this exact frame, and hidden elements cannot take focus.
+  window.setTimeout(() => {
+    if (lightbox.classList.contains("active")) {
+      lightboxClose.focus();
+    }
+  }, 40);
 
 }
 
+
+let lightboxRequest = 0;
 
 function updateLightbox() {
 
@@ -1067,21 +1133,41 @@ function updateLightbox() {
 
   const caption = bottleCaptions[currentPhotoIndex] || "";
 
-  lightboxImage.alt = `Memory photograph ${currentPhotoIndex + 1}`;
+  // Guards against slow loads finishing after you swiped on.
+  const requestId = ++lightboxRequest;
 
-  lightboxImage.removeAttribute("src");
+  lightboxImage.alt = caption
+    ? caption
+    : `Memory photograph ${currentPhotoIndex + 1}`;
 
-  lightboxImage.loading = "lazy";
+  // The file is already loaded for the bottle tile, so show it
+  // immediately instead of waiting on lazy loading.
+  lightboxImage.loading = "eager";
 
-  if (photoImage?.dataset.resolvedSrc) {
+  lightboxImage.onload = null;
+  lightboxImage.onerror = null;
+
+  if (photoImage && photoImage.dataset.resolvedSrc) {
 
     lightboxImage.src = photoImage.dataset.resolvedSrc;
 
   } else {
 
+    lightboxImage.removeAttribute("src");
+
+    // Thumbnail not ready yet: find the right extension now.
+    const loader = new Image();
+
     loadImageWithFallback(
-      lightboxImage,
-      `assets/photos/${baseName}`
+      loader,
+      `assets/photos/${baseName}`,
+      resolvedUrl => {
+
+        if (requestId !== lightboxRequest) return;
+
+        lightboxImage.src = resolvedUrl;
+
+      }
     );
 
   }
@@ -1165,32 +1251,24 @@ lightbox.addEventListener("click", event => {
 });
 
 
-// Keyboard support and focus trapping.
-lightbox.addEventListener("keydown", event => {
+// Escape and arrow keys work from anywhere while the lightbox is open.
+document.addEventListener("keydown", event => {
+
+  if (!lightbox.classList.contains("active")) return;
 
   if (event.key === "Escape") {
-
     closeLightbox();
-
-    return;
-
-  }
-
-  if (event.key === "ArrowLeft") {
-
+  } else if (event.key === "ArrowLeft") {
     showPrevious();
-
-    return;
-
-  }
-
-  if (event.key === "ArrowRight") {
-
+  } else if (event.key === "ArrowRight") {
     showNext();
-
-    return;
-
   }
+
+});
+
+
+// Focus trapping (Tab stays inside the lightbox).
+lightbox.addEventListener("keydown", event => {
 
   if (event.key === "Tab") {
 
@@ -1668,6 +1746,12 @@ window.addEventListener("resize", () => {
   resizeTimeout = window.setTimeout(() => {
 
     if (!bottleInitialized) return;
+
+    // Phones fire resize when the address bar hides while scrolling.
+    // Only rebuild when the width really changed.
+    if (Math.abs(canvas.getBoundingClientRect().width - bottleWidth) < 2) {
+      return;
+    }
 
     // Rebuild the physics world to match the new canvas size.
     cancelAnimationFrame(renderFrame);
