@@ -18,8 +18,8 @@
   --yellow: #f2cf72;
 
   --heading-font: "Lora", Georgia, serif;
-  --display-font: "Chewy", cursive;
-  --letter-font: "Patrick Hand", cursive;
+  --display-font: "Chewy", "Marker Felt", "Chalkboard SE", sans-serif;
+  --letter-font: "Patrick Hand", "Chalkboard SE", "Comic Sans MS", sans-serif;
 
   --transition: 0.4s ease;
 }
