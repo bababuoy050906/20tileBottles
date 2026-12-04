@@ -1087,14 +1087,8 @@ const lightboxCounter = document.getElementById("lightbox-counter");
 
 const lightboxClose = document.getElementById("lightbox-close");
 
-const lightboxPrevious = document.getElementById("lightbox-prev");
-
-const lightboxNext = document.getElementById("lightbox-next");
-
 let currentPhotoIndex = 0;
 let previousFocus = null;
-
-let touchStartX = 0;
 
 function openLightbox(index) {
 
@@ -1111,6 +1105,8 @@ function openLightbox(index) {
   lightbox.setAttribute("aria-hidden", "false");
 
   document.body.style.overflow = "hidden";
+
+  markCurrentViewed();
 
   // Focus on the next tick: the lightbox is still visibility:hidden
   // during this exact frame, and hidden elements cannot take focus.
@@ -1210,35 +1206,7 @@ function closeLightbox() {
 }
 
 
-function showPrevious() {
-
-  markCurrentViewed();
-
-  currentPhotoIndex =
-    (currentPhotoIndex - 1 + PHOTOS.length) % PHOTOS.length;
-
-  updateLightbox();
-
-}
-
-
-function showNext() {
-
-  markCurrentViewed();
-
-  currentPhotoIndex =
-    (currentPhotoIndex + 1) % PHOTOS.length;
-
-  updateLightbox();
-
-}
-
-
 lightboxClose.addEventListener("click", closeLightbox);
-
-lightboxPrevious.addEventListener("click", showPrevious);
-
-lightboxNext.addEventListener("click", showNext);
 
 
 // Close when tapping the backdrop.
@@ -1258,10 +1226,6 @@ document.addEventListener("keydown", event => {
 
   if (event.key === "Escape") {
     closeLightbox();
-  } else if (event.key === "ArrowLeft") {
-    showPrevious();
-  } else if (event.key === "ArrowRight") {
-    showNext();
   }
 
 });
@@ -1272,11 +1236,7 @@ lightbox.addEventListener("keydown", event => {
 
   if (event.key === "Tab") {
 
-    const focusable = [
-      lightboxClose,
-      lightboxPrevious,
-      lightboxNext
-    ];
+    const focusable = [lightboxClose];
 
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -1296,30 +1256,6 @@ lightbox.addEventListener("keydown", event => {
   }
 
 });
-
-
-// Mobile swipe navigation.
-lightbox.addEventListener("touchstart", event => {
-
-  touchStartX = event.changedTouches[0].screenX;
-
-}, { passive: true });
-
-
-lightbox.addEventListener("touchend", event => {
-
-  const difference =
-    event.changedTouches[0].screenX - touchStartX;
-
-  if (Math.abs(difference) < 50) return;
-
-  if (difference > 0) {
-    showPrevious();
-  } else {
-    showNext();
-  }
-
-}, { passive: true });
 
 
 /* ==========================================
