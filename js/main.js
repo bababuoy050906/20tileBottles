@@ -24,8 +24,65 @@ const IMAGE_EXTENSIONS = [
   ".jpeg",
   ".png",
   ".webp",
+  ".heic",
+  ".heif",
   ".svg"
 ];
+
+const HEIC_CONVERTER_URL =
+  "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+
+let heicConverterPromise = null;
+
+function loadHeicConverter() {
+
+  if (window.heic2any) return Promise.resolve();
+
+  if (!heicConverterPromise) {
+
+    heicConverterPromise = new Promise((resolve, reject) => {
+
+      const script = document.createElement("script");
+
+      script.src = HEIC_CONVERTER_URL;
+      script.onload = resolve;
+      script.onerror = () => {
+        heicConverterPromise = null;
+        reject(new Error("heic2any failed to load"));
+      };
+
+      document.head.appendChild(script);
+
+    });
+
+  }
+
+  return heicConverterPromise;
+
+}
+
+// Fetches a HEIC/HEIF file and converts it to a JPEG object URL.
+async function convertHeicToUrl(path) {
+
+  const response = await fetch(path);
+
+  if (!response.ok) throw new Error("HEIC not found: " + path);
+
+  const sourceBlob = await response.blob();
+
+  await loadHeicConverter();
+
+  let converted = await window.heic2any({
+    blob: sourceBlob,
+    toType: "image/jpeg",
+    quality: 0.85
+  });
+
+  if (Array.isArray(converted)) converted = converted[0];
+
+  return URL.createObjectURL(converted);
+
+}
 
 const REDUCED_MOTION = window.matchMedia(
   "(prefers-reduced-motion: reduce)"
@@ -52,6 +109,31 @@ function loadImageWithFallback(img, basePath, onLoaded) {
     extensionIndex++;
 
     const candidate = basePath + extension;
+
+    // HEIC / HEIF: convert to JPEG first, then display.
+    if (/\.(heic|heif)$/i.test(extension)) {
+
+      convertHeicToUrl(candidate)
+        .then(objectUrl => {
+
+          img.onload = () => {
+            img.dataset.resolvedSrc = objectUrl;
+
+            if (typeof onLoaded === "function") {
+              onLoaded(objectUrl);
+            }
+          };
+
+          img.onerror = tryNextExtension;
+
+          img.src = objectUrl;
+
+        })
+        .catch(tryNextExtension);
+
+      return;
+
+    }
 
     img.onload = () => {
       img.dataset.resolvedSrc = candidate;
@@ -1647,7 +1729,7 @@ const BOUQUET_PATH = "assets/models/bouquet.ply";
 const THREE_SCRIPTS = [
   "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
   "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/PLYLoader.js",
-  "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"
+  "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TrackballControls.js"
 ];
 
 const bouquetOverlay = document.getElementById("bouquet-overlay");
@@ -1660,6 +1742,7 @@ const bouquetQr = document.getElementById("bouquet-qr");
 let bouquetUnlocked = false;
 let bouquetStarted = false;
 let bouquetRenderer = null;
+let bouquetObject = null;
 
 if (bouquetQr) {
   bouquetQr.addEventListener("error", () => {
@@ -1752,15 +1835,24 @@ function startBouquetViewer() {
       keyLight.position.set(2, 3, 4);
       scene.add(keyLight);
 
-      const controls = new THREE.OrbitControls(
+      // Trackball controls: spin in any direction (no pole lock),
+      // pinch / scroll to zoom, two-finger or right-drag to pan.
+      const controls = new THREE.TrackballControls(
         camera,
         bouquetRenderer.domElement
       );
 
-      controls.enableDamping = true;
-      controls.enablePan = false;
-      controls.autoRotate = !REDUCED_MOTION;
-      controls.autoRotateSpeed = 1.6;
+      controls.rotateSpeed = 3.2;
+      controls.zoomSpeed = 1.2;
+      controls.panSpeed = 0.8;
+      controls.staticMoving = false;
+      controls.dynamicDampingFactor = 0.12;
+
+      let autoSpin = !REDUCED_MOTION;
+
+      controls.addEventListener("start", () => {
+        autoSpin = false;
+      });
 
       function resize() {
 
@@ -1772,6 +1864,7 @@ function startBouquetViewer() {
         bouquetRenderer.setSize(width, height);
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
+        controls.handleResize();
 
       }
 
@@ -1838,6 +1931,11 @@ function startBouquetViewer() {
           camera.far = radius * 20;
           camera.updateProjectionMatrix();
 
+          controls.minDistance = radius * 0.3;
+          controls.maxDistance = radius * 6;
+
+          bouquetObject = object;
+
           controls.update();
 
           bouquetStatus.textContent = "";
@@ -1855,6 +1953,10 @@ function startBouquetViewer() {
         requestAnimationFrame(loop);
 
         if (!bouquetOverlay.classList.contains("active")) return;
+
+        if (autoSpin && bouquetObject) {
+          bouquetObject.rotation.y += 0.006;
+        }
 
         controls.update();
         bouquetRenderer.render(scene, camera);
