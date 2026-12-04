@@ -14,16 +14,10 @@
    The order of extensions is intentional.
    ========================================== */
 
-const PHOTOS = [
-  "photo-01",
-  "photo-02",
-  "photo-03",
-  "photo-04",
-  "photo-05",
-  "photo-06",
-  "photo-07",
-  "photo-08"
-];
+const PHOTOS = Array.from(
+  { length: 20 },
+  (_, i) => `photo-${String(i + 1).padStart(2, "0")}`
+);
 
 const IMAGE_EXTENSIONS = [
   ".jpg",
@@ -200,6 +194,7 @@ const shakeButton = document.getElementById("shake-button");
 
 const bottleImages = [];
 const bottleCaptions = [];
+const viewedPhotos = new Set();
 
 let engine = null;
 let renderFrame = null;
@@ -425,25 +420,29 @@ function createPhotoBodies() {
 
   bottleBodies = [];
 
-  const scale = bottleWidth / 340;
+  const scaleX = bottleWidth / 340;
+  const scaleY = bottleHeight / 460;
 
+  // Smaller tiles so 20 fit comfortably inside the bottle.
   const tileSize = Math.max(
-    34,
-    Math.min(48, 43 * scale)
+    24,
+    Math.min(38, 34 * scaleX)
   );
 
-  for (let i = 0; i < count; i++) {
+  const columns = 5;
+  const gap = tileSize * 1.12;
 
-    const columns = 3;
+  for (let i = 0; i < count; i++) {
 
     const column = i % columns;
     const row = Math.floor(i / columns);
 
     const x = bottleWidth / 2 +
-      (column - 1) * tileSize * 1.65 +
-      (Math.random() - 0.5) * 10;
+      (column - (columns - 1) / 2) * gap +
+      (Math.random() - 0.5) * 4;
 
-    const y = 175 + row * tileSize * 1.2;
+    // Start stacked inside the lower body of the bottle.
+    const y = 405 * scaleY - row * gap;
 
     const body = Bodies.rectangle(
       x,
@@ -452,9 +451,9 @@ function createPhotoBodies() {
       tileSize,
       {
         chamfer: {
-          radius: 6
+          radius: 5
         },
-        restitution: 0.62,
+        restitution: 0.5,
         friction: 0.25,
         frictionAir: 0.008,
         density: 0.0015,
@@ -565,9 +564,10 @@ function drawBottle() {
 
     const image = bottleImages[index];
 
-    if (!image || !image.complete || !image.naturalWidth) {
-      return;
-    }
+    const imageReady =
+      image && image.complete && image.naturalWidth > 0;
+
+    const isViewed = viewedPhotos.has(index);
 
     const size = body.bounds.max.x - body.bounds.min.x;
 
@@ -614,26 +614,63 @@ function drawBottle() {
 
     ctx.clip();
 
-    // Square-crop every thumbnail.
-    const sourceSize = Math.min(
-      image.naturalWidth,
-      image.naturalHeight
-    );
+    if (imageReady) {
 
-    const sx = (image.naturalWidth - sourceSize) / 2;
-    const sy = (image.naturalHeight - sourceSize) / 2;
+      // Square-crop every thumbnail.
+      const sourceSize = Math.min(
+        image.naturalWidth,
+        image.naturalHeight
+      );
 
-    ctx.drawImage(
-      image,
-      sx,
-      sy,
-      sourceSize,
-      sourceSize,
-      -tileSize / 2 + 3,
-      -tileSize / 2 + 3,
-      tileSize - 6,
-      tileSize - 6
-    );
+      const sx = (image.naturalWidth - sourceSize) / 2;
+      const sy = (image.naturalHeight - sourceSize) / 2;
+
+      ctx.drawImage(
+        image,
+        sx,
+        sy,
+        sourceSize,
+        sourceSize,
+        -tileSize / 2 + 3,
+        -tileSize / 2 + 3,
+        tileSize - 6,
+        tileSize - 6
+      );
+
+    } else {
+
+      // Placeholder until the photo file is added.
+      ctx.fillStyle = "#f4e8d5";
+      ctx.fillRect(
+        -tileSize / 2,
+        -tileSize / 2,
+        tileSize,
+        tileSize
+      );
+
+      ctx.fillStyle = "#d9728f";
+      ctx.font = `${Math.round(tileSize * 0.45)}px serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("♡", 0, 1);
+
+    }
+
+    // Already-opened photos get a pink or white shade.
+    if (isViewed) {
+
+      ctx.fillStyle = index % 2 === 0
+        ? "rgba(236, 120, 156, 0.68)"
+        : "rgba(255, 255, 255, 0.72)";
+
+      ctx.fillRect(
+        -tileSize / 2,
+        -tileSize / 2,
+        tileSize,
+        tileSize
+      );
+
+    }
 
     ctx.restore();
     ctx.restore();
@@ -738,6 +775,10 @@ function shakeBottle() {
   if (!engine || !bottleBodies.length) return;
 
   bottleBodies.forEach(body => {
+
+    if (window.Matter.Sleeping) {
+      window.Matter.Sleeping.set(body, false);
+    }
 
     const horizontal = (Math.random() - 0.5) * 0.035;
 
@@ -971,7 +1012,18 @@ function updateLightbox() {
 }
 
 
+function markCurrentViewed() {
+
+  if (!lightbox.classList.contains("active")) return;
+
+  viewedPhotos.add(currentPhotoIndex);
+
+}
+
+
 function closeLightbox() {
+
+  markCurrentViewed();
 
   lightbox.classList.remove("active");
 
@@ -985,10 +1037,14 @@ function closeLightbox() {
     previousFocus.focus();
   }
 
+  checkAllViewed();
+
 }
 
 
 function showPrevious() {
+
+  markCurrentViewed();
 
   currentPhotoIndex =
     (currentPhotoIndex - 1 + PHOTOS.length) % PHOTOS.length;
@@ -999,6 +1055,8 @@ function showPrevious() {
 
 
 function showNext() {
+
+  markCurrentViewed();
 
   currentPhotoIndex =
     (currentPhotoIndex + 1) % PHOTOS.length;
@@ -1574,3 +1632,239 @@ window.addEventListener("pagehide", () => {
 
 // Prepare all image references.
 preparePhotos();
+
+
+/* ==========================================
+   BOUQUET REVEAL (PLY VIEWER)
+
+   Files you add yourself:
+   - assets/models/bouquet.ply
+   - assets/images/qr.png  (transparent PNG)
+   ========================================== */
+
+const BOUQUET_PATH = "assets/models/bouquet.ply";
+
+const THREE_SCRIPTS = [
+  "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+  "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/PLYLoader.js",
+  "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"
+];
+
+const bouquetOverlay = document.getElementById("bouquet-overlay");
+const bouquetStage = document.getElementById("bouquet-stage");
+const bouquetStatus = document.getElementById("bouquet-status");
+const bouquetClose = document.getElementById("bouquet-close");
+const bouquetReopen = document.getElementById("bouquet-reopen");
+const bouquetQr = document.getElementById("bouquet-qr");
+
+let bouquetUnlocked = false;
+let bouquetStarted = false;
+let bouquetRenderer = null;
+
+if (bouquetQr) {
+  bouquetQr.addEventListener("error", () => {
+    bouquetQr.style.display = "none";
+  });
+}
+
+function loadScriptsInOrder(urls) {
+
+  return urls.reduce(
+    (chain, url) => chain.then(() => new Promise((resolve, reject) => {
+
+      const script = document.createElement("script");
+
+      script.src = url;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Failed: " + url));
+
+      document.head.appendChild(script);
+
+    })),
+    Promise.resolve()
+  );
+
+}
+
+function checkAllViewed() {
+
+  if (bouquetUnlocked) return;
+
+  if (viewedPhotos.size < PHOTOS.length) return;
+
+  bouquetUnlocked = true;
+
+  window.setTimeout(showBouquet, 700);
+
+}
+
+function showBouquet() {
+
+  bouquetOverlay.classList.add("active");
+  bouquetOverlay.setAttribute("aria-hidden", "false");
+  bouquetReopen.classList.remove("visible");
+
+  if (!bouquetStarted) {
+    bouquetStarted = true;
+    startBouquetViewer();
+  }
+
+}
+
+function hideBouquet() {
+
+  bouquetOverlay.classList.remove("active");
+  bouquetOverlay.setAttribute("aria-hidden", "true");
+  bouquetReopen.classList.add("visible");
+
+}
+
+bouquetClose.addEventListener("click", hideBouquet);
+bouquetReopen.addEventListener("click", showBouquet);
+
+function startBouquetViewer() {
+
+  bouquetStatus.textContent = "loading your bouquet…";
+
+  loadScriptsInOrder(THREE_SCRIPTS)
+    .then(() => {
+
+      const THREE = window.THREE;
+
+      const scene = new THREE.Scene();
+
+      const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+
+      bouquetRenderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true
+      });
+
+      bouquetRenderer.setPixelRatio(
+        Math.min(window.devicePixelRatio || 1, 2)
+      );
+
+      bouquetStage.appendChild(bouquetRenderer.domElement);
+
+      scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      keyLight.position.set(2, 3, 4);
+      scene.add(keyLight);
+
+      const controls = new THREE.OrbitControls(
+        camera,
+        bouquetRenderer.domElement
+      );
+
+      controls.enableDamping = true;
+      controls.enablePan = false;
+      controls.autoRotate = !REDUCED_MOTION;
+      controls.autoRotateSpeed = 1.6;
+
+      function resize() {
+
+        const width = bouquetStage.clientWidth;
+        const height = bouquetStage.clientHeight;
+
+        if (!width || !height) return;
+
+        bouquetRenderer.setSize(width, height);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+
+      }
+
+      window.addEventListener("resize", resize);
+
+      resize();
+
+      new THREE.PLYLoader().load(
+        BOUQUET_PATH,
+        geometry => {
+
+          geometry.computeBoundingBox();
+
+          const box = geometry.boundingBox;
+          const center = new THREE.Vector3();
+          const size = new THREE.Vector3();
+
+          box.getCenter(center);
+          box.getSize(size);
+
+          geometry.translate(-center.x, -center.y, -center.z);
+
+          const hasColors = !!geometry.getAttribute("color");
+          let object;
+
+          if (geometry.index) {
+
+            if (!geometry.getAttribute("normal")) {
+              geometry.computeVertexNormals();
+            }
+
+            object = new THREE.Mesh(
+              geometry,
+              new THREE.MeshStandardMaterial({
+                vertexColors: hasColors,
+                color: hasColors ? 0xffffff : 0xe58da6,
+                roughness: 0.7,
+                side: THREE.DoubleSide
+              })
+            );
+
+          } else {
+
+            object = new THREE.Points(
+              geometry,
+              new THREE.PointsMaterial({
+                size: Math.max(size.x, size.y, size.z) / 250,
+                vertexColors: hasColors,
+                color: hasColors ? 0xffffff : 0xe58da6
+              })
+            );
+
+          }
+
+          // Many scans are exported Z-up; uncomment if upside down:
+          // object.rotation.x = -Math.PI / 2;
+
+          scene.add(object);
+
+          const radius = Math.max(size.x, size.y, size.z) || 1;
+
+          camera.position.set(0, radius * 0.3, radius * 2.1);
+          camera.near = radius / 100;
+          camera.far = radius * 20;
+          camera.updateProjectionMatrix();
+
+          controls.update();
+
+          bouquetStatus.textContent = "";
+
+        },
+        undefined,
+        () => {
+          bouquetStatus.textContent =
+            "add your bouquet.ply to assets/models/ ✿";
+        }
+      );
+
+      (function loop() {
+
+        requestAnimationFrame(loop);
+
+        if (!bouquetOverlay.classList.contains("active")) return;
+
+        controls.update();
+        bouquetRenderer.render(scene, camera);
+
+      })();
+
+    })
+    .catch(() => {
+      bouquetStatus.textContent =
+        "the bouquet viewer could not load (check your internet connection)";
+    });
+
+}
