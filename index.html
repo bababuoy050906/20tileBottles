@@ -33,6 +33,8 @@
   <!-- Hidden music player container -->
   <div id="music-embed" aria-hidden="true"></div>
 
+  <div class="vintage-filter" aria-hidden="true"></div>
+
   <main>
 
     <!-- ==========================================
@@ -669,7 +671,104 @@
       <figcaption>To many more memories!</figcaption>
     </figure>
 
+    <figure data-photo="photo-09">
+      <figcaption>Another smile to keep ♡</figcaption>
+    </figure>
+
+    <figure data-photo="photo-10">
+      <figcaption>Just us being us.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-11">
+      <figcaption>A moment I'd relive anytime.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-12">
+      <figcaption>Soft days with you.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-13">
+      <figcaption>Quietly, one of my favorites.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-14">
+      <figcaption>Look how far we've come.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-15">
+      <figcaption>Every day is better with you.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-16">
+      <figcaption>Pure happiness.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-17">
+      <figcaption>A little piece of forever.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-18">
+      <figcaption>Still smiling at this one.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-19">
+      <figcaption>Thank you for being you.</figcaption>
+    </figure>
+
+    <figure data-photo="photo-20">
+      <figcaption>For the next 20 more ♡</figcaption>
+    </figure>
+
   </div>
+
+
+  <!-- ==========================================
+       BOUQUET (appears after all 20 photos are opened)
+       EDIT: put your files at
+         assets/models/bouquet.ply
+         assets/images/qr.png  (transparent PNG)
+       ========================================== -->
+
+  <div
+    class="bouquet-overlay"
+    id="bouquet-overlay"
+    role="dialog"
+    aria-label="Your bouquet"
+    aria-hidden="true"
+  >
+
+    <button
+      class="bouquet-close"
+      id="bouquet-close"
+      type="button"
+      aria-label="Close bouquet"
+    >
+      ×
+    </button>
+
+    <p class="bouquet-title">for you ✿</p>
+
+    <div class="bouquet-stage" id="bouquet-stage"></div>
+
+    <p class="bouquet-status" id="bouquet-status"></p>
+
+    <img
+      class="bouquet-qr"
+      id="bouquet-qr"
+      src="assets/images/qr.png"
+      alt="QR code"
+    >
+
+  </div>
+
+  <button
+    class="bouquet-reopen"
+    id="bouquet-reopen"
+    type="button"
+    aria-label="Show bouquet again"
+  >
+    ✿
+  </button>
 
 
   <!-- ==========================================
