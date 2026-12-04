@@ -1,0 +1,1576 @@
+"use strict";
+
+/* ==========================================
+   PHOTO CONFIGURATION
+
+   Add another base name to add another photo.
+
+   Example:
+   "photo-09"
+
+   Supported extensions:
+   jpg, jpeg, png, webp, svg
+
+   The order of extensions is intentional.
+   ========================================== */
+
+const PHOTOS = [
+  "photo-01",
+  "photo-02",
+  "photo-03",
+  "photo-04",
+  "photo-05",
+  "photo-06",
+  "photo-07",
+  "photo-08"
+];
+
+const IMAGE_EXTENSIONS = [
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".svg"
+];
+
+const REDUCED_MOTION = window.matchMedia(
+  "(prefers-reduced-motion: reduce)"
+).matches;
+
+
+/* ==========================================
+   IMAGE LOADER
+   ========================================== */
+
+function loadImageWithFallback(img, basePath, onLoaded) {
+
+  let extensionIndex = 0;
+
+  function tryNextExtension() {
+
+    if (extensionIndex >= IMAGE_EXTENSIONS.length) {
+      console.error("Unable to load image:", basePath);
+      return;
+    }
+
+    const extension = IMAGE_EXTENSIONS[extensionIndex];
+
+    extensionIndex++;
+
+    const candidate = basePath + extension;
+
+    img.onload = () => {
+      img.dataset.resolvedSrc = candidate;
+
+      if (typeof onLoaded === "function") {
+        onLoaded(candidate);
+      }
+    };
+
+    img.onerror = tryNextExtension;
+
+    img.src = candidate;
+  }
+
+  tryNextExtension();
+}
+
+
+/* ==========================================
+   ENVELOPE AND PAGE UNLOCK
+   ========================================== */
+
+const envelopeButton = document.getElementById("envelope-button");
+const birthdaySection = document.getElementById("birthday-section");
+
+let pageUnlocked = false;
+
+document.body.classList.add("locked");
+
+envelopeButton.addEventListener("click", () => {
+
+  if (pageUnlocked) return;
+
+  pageUnlocked = true;
+
+  envelopeButton.classList.add("opening");
+
+  // Start music from the envelope tap gesture.
+  startMusic();
+
+  // Unlock page scrolling after the envelope animation.
+  window.setTimeout(() => {
+
+    document.body.classList.remove("locked");
+
+    birthdaySection.scrollIntoView({
+      behavior: REDUCED_MOTION ? "auto" : "smooth",
+      block: "start"
+    });
+
+    initializeLetterAnimation();
+
+  }, 850);
+
+});
+
+
+/* ==========================================
+   BABY IMAGE
+   ========================================== */
+
+const babyImage = document.getElementById("baby-photo");
+
+loadImageWithFallback(
+  babyImage,
+  "assets/images/baby"
+);
+
+
+/* ==========================================
+   LETTER ANIMATION
+   Reads all actual text from index.html.
+   ========================================== */
+
+let letterAnimationStarted = false;
+
+function initializeLetterAnimation() {
+
+  if (letterAnimationStarted) return;
+
+  letterAnimationStarted = true;
+
+  const letter = document.querySelector(".birthday-letter");
+
+  if (!letter) return;
+
+  if (REDUCED_MOTION) return;
+
+  const textElements = letter.querySelectorAll(
+    ".letter-greeting, .letter-body p, .letter-signoff span"
+  );
+
+  let wordCounter = 0;
+
+  textElements.forEach(element => {
+
+    const originalText = element.textContent.trim();
+
+    if (!originalText) return;
+
+    const words = originalText.split(/\s+/);
+
+    element.textContent = "";
+
+    words.forEach((word, index) => {
+
+      const span = document.createElement("span");
+
+      span.className = "reveal-word";
+      span.textContent = word;
+
+      element.appendChild(span);
+
+      if (index !== words.length - 1) {
+        element.appendChild(document.createTextNode(" "));
+      }
+
+      const delay = wordCounter * 42;
+
+      window.setTimeout(() => {
+        span.classList.add("visible");
+      }, delay);
+
+      wordCounter++;
+
+    });
+
+  });
+
+  letter.classList.add("reveal-ready");
+}
+
+
+/* ==========================================
+   MATTER.JS BOTTLE PHYSICS
+   ========================================== */
+
+const canvas = document.getElementById("bottle-canvas");
+const shakeButton = document.getElementById("shake-button");
+
+const bottleImages = [];
+const bottleCaptions = [];
+
+let engine = null;
+let renderFrame = null;
+let bottleBodies = [];
+let bottleWalls = [];
+let mouseConstraint = null;
+
+let bottleWidth = 0;
+let bottleHeight = 0;
+
+let bottleInitialized = false;
+
+const {
+  Engine,
+  Bodies,
+  Body,
+  Composite,
+  Constraint,
+  Mouse,
+  MouseConstraint,
+  Query
+} = window.Matter || {};
+
+
+/* ==========================================
+   PHOTO DATA FROM INDEX.HTML
+   ========================================== */
+
+function getPhotoCaption(baseName) {
+
+  const figure = document.querySelector(
+    `#photo-data figure[data-photo="${baseName}"]`
+  );
+
+  return figure
+    ? figure.querySelector("figcaption")?.textContent.trim() || ""
+    : "";
+
+}
+
+
+/* ==========================================
+   PRELOAD BOTTLE THUMBNAILS
+   ========================================== */
+
+function preparePhotos() {
+
+  PHOTOS.forEach((baseName, index) => {
+
+    const image = new Image();
+
+    image.alt = `Memory photograph ${index + 1}`;
+
+    image.loading = "lazy";
+
+    loadImageWithFallback(
+      image,
+      `assets/photos/${baseName}`,
+      () => {
+        // Image is ready for the bottle renderer.
+      }
+    );
+
+    bottleImages.push(image);
+
+    bottleCaptions.push(getPhotoCaption(baseName));
+
+  });
+
+}
+
+
+/* ==========================================
+   BOTTLE DIMENSIONS
+   ========================================== */
+
+function getBottleDimensions() {
+
+  const rect = canvas.getBoundingClientRect();
+
+  bottleWidth = rect.width;
+  bottleHeight = rect.height;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  canvas.width = Math.round(bottleWidth * dpr);
+  canvas.height = Math.round(bottleHeight * dpr);
+
+  const context = canvas.getContext("2d");
+
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+}
+
+
+/* ==========================================
+   BOTTLE SHAPE WALLS
+
+   The walls approximate the interior bottle
+   silhouette with connected static segments.
+   ========================================== */
+
+function createBottleWalls() {
+
+  bottleWalls = [];
+
+  const w = bottleWidth;
+  const h = bottleHeight;
+
+  const scaleX = w / 340;
+  const scaleY = h / 460;
+
+  function point(x, y) {
+    return {
+      x: x * scaleX,
+      y: y * scaleY
+    };
+  }
+
+  const leftSide = [
+    point(145, 55),
+    point(145, 95),
+    point(126, 132),
+    point(93, 160),
+    point(68, 195),
+    point(55, 235),
+    point(49, 300),
+    point(43, 370),
+    point(43, 405),
+    point(60, 425)
+  ];
+
+  const rightSide = [
+    point(195, 55),
+    point(195, 95),
+    point(214, 132),
+    point(247, 160),
+    point(272, 195),
+    point(285, 235),
+    point(291, 300),
+    point(297, 370),
+    point(297, 405),
+    point(280, 425)
+  ];
+
+  function makeSegment(a, b) {
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+
+    const length = Math.sqrt(dx * dx + dy * dy);
+
+    const angle = Math.atan2(dy, dx);
+
+    return Bodies.rectangle(
+      (a.x + b.x) / 2,
+      (a.y + b.y) / 2,
+      length + 3,
+      12,
+      {
+        isStatic: true,
+        angle,
+        friction: 0.25,
+        restitution: 0.3,
+        label: "bottle-wall"
+      }
+    );
+
+  }
+
+  for (let i = 0; i < leftSide.length - 1; i++) {
+    bottleWalls.push(
+      makeSegment(leftSide[i], leftSide[i + 1])
+    );
+  }
+
+  for (let i = 0; i < rightSide.length - 1; i++) {
+    bottleWalls.push(
+      makeSegment(rightSide[i], rightSide[i + 1])
+    );
+  }
+
+  // Bottom of the bottle.
+  bottleWalls.push(
+    Bodies.rectangle(
+      w / 2,
+      429 * scaleY,
+      235 * scaleX,
+      12,
+      {
+        isStatic: true,
+        label: "bottle-floor"
+      }
+    )
+  );
+
+  // Small top boundary beneath the cork.
+  bottleWalls.push(
+    Bodies.rectangle(
+      w / 2,
+      58 * scaleY,
+      65 * scaleX,
+      10,
+      {
+        isStatic: true,
+        label: "bottle-neck"
+      }
+    )
+  );
+
+  Composite.add(engine.world, bottleWalls);
+
+}
+
+
+/* ==========================================
+   CREATE PHOTO TILES
+   ========================================== */
+
+function createPhotoBodies() {
+
+  const count = Math.min(PHOTOS.length, 20);
+
+  bottleBodies = [];
+
+  const scale = bottleWidth / 340;
+
+  const tileSize = Math.max(
+    34,
+    Math.min(48, 43 * scale)
+  );
+
+  for (let i = 0; i < count; i++) {
+
+    const columns = 3;
+
+    const column = i % columns;
+    const row = Math.floor(i / columns);
+
+    const x = bottleWidth / 2 +
+      (column - 1) * tileSize * 1.65 +
+      (Math.random() - 0.5) * 10;
+
+    const y = 175 + row * tileSize * 1.2;
+
+    const body = Bodies.rectangle(
+      x,
+      y,
+      tileSize,
+      tileSize,
+      {
+        chamfer: {
+          radius: 6
+        },
+        restitution: 0.62,
+        friction: 0.25,
+        frictionAir: 0.008,
+        density: 0.0015,
+        label: `photo-${i}`,
+        plugin: {
+          photoIndex: i
+        }
+      }
+    );
+
+    bottleBodies.push(body);
+
+  }
+
+  Composite.add(engine.world, bottleBodies);
+
+}
+
+
+/* ==========================================
+   MOUSE / TOUCH DRAGGING
+   ========================================== */
+
+function setupDragging() {
+
+  const mouse = Mouse.create(canvas);
+
+  mouse.pixelRatio = 1;
+
+  mouseConstraint = MouseConstraint.create(
+    engine,
+    {
+      mouse,
+      constraint: {
+        stiffness: 0.18,
+        damping: 0.1,
+        render: {
+          visible: false
+        }
+      }
+    }
+  );
+
+  Composite.add(engine.world, mouseConstraint);
+
+  // Disable Matter's default wheel handling.
+  mouseConstraint.mouse.element.removeEventListener(
+    "mousewheel",
+    mouseConstraint.mouse.mousewheel
+  );
+
+}
+
+
+/* ==========================================
+   DRAW ROUNDED IMAGE TILE
+   ========================================== */
+
+function roundedRect(ctx, x, y, width, height, radius) {
+
+  const r = Math.min(radius, width / 2, height / 2);
+
+  ctx.beginPath();
+
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(
+    x + width,
+    y + height,
+    x + width - r,
+    y + height
+  );
+
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(
+    x,
+    y + height,
+    x,
+    y + height - r
+  );
+
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+
+  ctx.closePath();
+
+}
+
+
+/* ==========================================
+   RENDER PHYSICS CANVAS
+   ========================================== */
+
+function drawBottle() {
+
+  if (!engine || !canvas) return;
+
+  const ctx = canvas.getContext("2d");
+
+  ctx.clearRect(0, 0, bottleWidth, bottleHeight);
+
+  bottleBodies.forEach(body => {
+
+    const index = body.plugin.photoIndex;
+
+    const image = bottleImages[index];
+
+    if (!image || !image.complete || !image.naturalWidth) {
+      return;
+    }
+
+    const size = body.bounds.max.x - body.bounds.min.x;
+
+    const tileSize = size;
+
+    ctx.save();
+
+    ctx.translate(body.position.x, body.position.y);
+
+    ctx.rotate(body.angle);
+
+    // Alternate green and white photo frames.
+    const frameColor = index % 2 === 0
+      ? "#7b8a43"
+      : "#fff8eb";
+
+    roundedRect(
+      ctx,
+      -tileSize / 2,
+      -tileSize / 2,
+      tileSize,
+      tileSize,
+      6
+    );
+
+    ctx.fillStyle = frameColor;
+    ctx.shadowColor = "rgba(0,0,0,.18)";
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
+    ctx.fill();
+
+    ctx.shadowColor = "transparent";
+
+    ctx.save();
+
+    roundedRect(
+      ctx,
+      -tileSize / 2 + 3,
+      -tileSize / 2 + 3,
+      tileSize - 6,
+      tileSize - 6,
+      4
+    );
+
+    ctx.clip();
+
+    // Square-crop every thumbnail.
+    const sourceSize = Math.min(
+      image.naturalWidth,
+      image.naturalHeight
+    );
+
+    const sx = (image.naturalWidth - sourceSize) / 2;
+    const sy = (image.naturalHeight - sourceSize) / 2;
+
+    ctx.drawImage(
+      image,
+      sx,
+      sy,
+      sourceSize,
+      sourceSize,
+      -tileSize / 2 + 3,
+      -tileSize / 2 + 3,
+      tileSize - 6,
+      tileSize - 6
+    );
+
+    ctx.restore();
+    ctx.restore();
+
+  });
+
+}
+
+
+let lastFrameTime = 0;
+
+function animateBottle(timestamp) {
+
+  if (!engine) return;
+
+  if (timestamp - lastFrameTime >= 1000 / 60) {
+
+    Engine.update(engine, Math.min(
+      1000 / 60,
+      timestamp - lastFrameTime || 16.667
+    ));
+
+    drawBottle();
+
+    lastFrameTime = timestamp;
+
+  }
+
+  renderFrame = requestAnimationFrame(animateBottle);
+
+}
+
+
+/* ==========================================
+   INITIALIZE BOTTLE
+   ========================================== */
+
+function initializeBottle() {
+
+  if (bottleInitialized) return;
+
+  if (!window.Matter) {
+    console.error("Matter.js could not be loaded.");
+    return;
+  }
+
+  getBottleDimensions();
+
+  if (!bottleWidth || !bottleHeight) return;
+
+  engine = Engine.create({
+    enableSleeping: true
+  });
+
+  engine.gravity.y = 0.85;
+
+  createBottleWalls();
+
+  createPhotoBodies();
+
+  setupDragging();
+
+  bottleInitialized = true;
+
+  animateBottle(performance.now());
+
+}
+
+
+/* ==========================================
+   BOTTLE VISIBILITY
+   ========================================== */
+
+const bottleObserver = new IntersectionObserver(
+  entries => {
+
+    entries.forEach(entry => {
+
+      if (entry.isIntersecting) {
+        initializeBottle();
+      }
+
+    });
+
+  },
+  {
+    threshold: 0.1
+  }
+);
+
+bottleObserver.observe(
+  document.getElementById("memories-section")
+);
+
+
+/* ==========================================
+   SHAKE BOTTLE
+   ========================================== */
+
+function shakeBottle() {
+
+  if (!engine || !bottleBodies.length) return;
+
+  bottleBodies.forEach(body => {
+
+    const horizontal = (Math.random() - 0.5) * 0.035;
+
+    const vertical = -0.025 - Math.random() * 0.025;
+
+    Body.applyForce(
+      body,
+      body.position,
+      {
+        x: horizontal,
+        y: vertical
+      }
+    );
+
+    Body.setAngularVelocity(
+      body,
+      (Math.random() - 0.5) * 0.25
+    );
+
+  });
+
+  const bottle = document.querySelector(".bottle-container");
+
+  bottle.classList.remove("bottle-shaking");
+
+  // Restart a short decorative shake.
+  void bottle.offsetWidth;
+
+  bottle.classList.add("bottle-shaking");
+
+  window.setTimeout(() => {
+    bottle.classList.remove("bottle-shaking");
+  }, 500);
+
+}
+
+
+shakeButton.addEventListener("click", shakeBottle);
+
+
+/* ==========================================
+   DEVICE MOTION SHAKE
+   ========================================== */
+
+let lastMotionShake = 0;
+let motionPermissionRequested = false;
+
+function handleDeviceMotion(event) {
+
+  const acceleration = event.accelerationIncludingGravity;
+
+  if (!acceleration) return;
+
+  const magnitude = Math.sqrt(
+    Math.pow(acceleration.x || 0, 2) +
+    Math.pow(acceleration.y || 0, 2) +
+    Math.pow(acceleration.z || 0, 2)
+  );
+
+  const now = Date.now();
+
+  if (
+    magnitude > 24 &&
+    now - lastMotionShake > 1200
+  ) {
+
+    lastMotionShake = now;
+
+    shakeBottle();
+
+  }
+
+}
+
+
+async function enableDeviceMotion() {
+
+  if (motionPermissionRequested) return;
+
+  motionPermissionRequested = true;
+
+  if (
+    typeof DeviceMotionEvent !== "undefined" &&
+    typeof DeviceMotionEvent.requestPermission === "function"
+  ) {
+
+    try {
+
+      const permission = await DeviceMotionEvent.requestPermission();
+
+      if (permission === "granted") {
+        window.addEventListener(
+          "devicemotion",
+          handleDeviceMotion,
+          { passive: true }
+        );
+      }
+
+    } catch (error) {
+      console.info("Motion permission was not granted.");
+    }
+
+  } else if ("DeviceMotionEvent" in window) {
+
+    window.addEventListener(
+      "devicemotion",
+      handleDeviceMotion,
+      { passive: true }
+    );
+
+  }
+
+}
+
+
+// Request motion permission from a user gesture.
+shakeButton.addEventListener("click", enableDeviceMotion, {
+  once: true
+});
+
+envelopeButton.addEventListener("click", enableDeviceMotion, {
+  once: true
+});
+
+
+/* ==========================================
+   TILE CLICK DETECTION
+   ========================================== */
+
+canvas.addEventListener("click", event => {
+
+  if (!engine) return;
+
+  const rect = canvas.getBoundingClientRect();
+
+  const point = {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top
+  };
+
+  const bodies = Query.point(
+    bottleBodies,
+    point
+  );
+
+  if (!bodies.length) return;
+
+  const index = bodies[0].plugin.photoIndex;
+
+  openLightbox(index);
+
+});
+
+
+/* ==========================================
+   LIGHTBOX
+   ========================================== */
+
+const lightbox = document.getElementById("lightbox");
+
+const lightboxImage = document.getElementById("lightbox-image");
+
+const lightboxCaption = document.getElementById("lightbox-caption");
+
+const lightboxCounter = document.getElementById("lightbox-counter");
+
+const lightboxClose = document.getElementById("lightbox-close");
+
+const lightboxPrevious = document.getElementById("lightbox-prev");
+
+const lightboxNext = document.getElementById("lightbox-next");
+
+let currentPhotoIndex = 0;
+let previousFocus = null;
+
+let touchStartX = 0;
+
+function openLightbox(index) {
+
+  if (index < 0 || index >= PHOTOS.length) return;
+
+  previousFocus = document.activeElement;
+
+  currentPhotoIndex = index;
+
+  updateLightbox();
+
+  lightbox.classList.add("active");
+
+  lightbox.setAttribute("aria-hidden", "false");
+
+  document.body.style.overflow = "hidden";
+
+  lightboxClose.focus();
+
+}
+
+
+function updateLightbox() {
+
+  const baseName = PHOTOS[currentPhotoIndex];
+
+  const photoImage = bottleImages[currentPhotoIndex];
+
+  const caption = bottleCaptions[currentPhotoIndex] || "";
+
+  lightboxImage.alt = `Memory photograph ${currentPhotoIndex + 1}`;
+
+  lightboxImage.removeAttribute("src");
+
+  lightboxImage.loading = "lazy";
+
+  if (photoImage?.dataset.resolvedSrc) {
+
+    lightboxImage.src = photoImage.dataset.resolvedSrc;
+
+  } else {
+
+    loadImageWithFallback(
+      lightboxImage,
+      `assets/photos/${baseName}`
+    );
+
+  }
+
+  lightboxCaption.textContent = caption;
+
+  lightboxCounter.textContent =
+    `${currentPhotoIndex + 1} / ${PHOTOS.length}`;
+
+}
+
+
+function closeLightbox() {
+
+  lightbox.classList.remove("active");
+
+  lightbox.setAttribute("aria-hidden", "true");
+
+  lightboxImage.removeAttribute("src");
+
+  document.body.style.overflow = "";
+
+  if (previousFocus && typeof previousFocus.focus === "function") {
+    previousFocus.focus();
+  }
+
+}
+
+
+function showPrevious() {
+
+  currentPhotoIndex =
+    (currentPhotoIndex - 1 + PHOTOS.length) % PHOTOS.length;
+
+  updateLightbox();
+
+}
+
+
+function showNext() {
+
+  currentPhotoIndex =
+    (currentPhotoIndex + 1) % PHOTOS.length;
+
+  updateLightbox();
+
+}
+
+
+lightboxClose.addEventListener("click", closeLightbox);
+
+lightboxPrevious.addEventListener("click", showPrevious);
+
+lightboxNext.addEventListener("click", showNext);
+
+
+// Close when tapping the backdrop.
+lightbox.addEventListener("click", event => {
+
+  if (event.target === lightbox) {
+    closeLightbox();
+  }
+
+});
+
+
+// Keyboard support and focus trapping.
+lightbox.addEventListener("keydown", event => {
+
+  if (event.key === "Escape") {
+
+    closeLightbox();
+
+    return;
+
+  }
+
+  if (event.key === "ArrowLeft") {
+
+    showPrevious();
+
+    return;
+
+  }
+
+  if (event.key === "ArrowRight") {
+
+    showNext();
+
+    return;
+
+  }
+
+  if (event.key === "Tab") {
+
+    const focusable = [
+      lightboxClose,
+      lightboxPrevious,
+      lightboxNext
+    ];
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    if (event.shiftKey && document.activeElement === first) {
+
+      event.preventDefault();
+      last.focus();
+
+    } else if (!event.shiftKey && document.activeElement === last) {
+
+      event.preventDefault();
+      first.focus();
+
+    }
+
+  }
+
+});
+
+
+// Mobile swipe navigation.
+lightbox.addEventListener("touchstart", event => {
+
+  touchStartX = event.changedTouches[0].screenX;
+
+}, { passive: true });
+
+
+lightbox.addEventListener("touchend", event => {
+
+  const difference =
+    event.changedTouches[0].screenX - touchStartX;
+
+  if (Math.abs(difference) < 50) return;
+
+  if (difference > 0) {
+    showPrevious();
+  } else {
+    showNext();
+  }
+
+}, { passive: true });
+
+
+/* ==========================================
+   MUSIC PLAYER
+   ========================================== */
+
+const musicPlayer = document.getElementById("music-player");
+
+const musicToggle = document.getElementById("music-toggle");
+
+const musicTitle = document.getElementById("music-title");
+
+const musicArtist = document.getElementById("music-artist");
+
+let musicPlaying = false;
+let musicReady = false;
+let musicType = null;
+
+let spotifyController = null;
+let youtubePlayer = null;
+
+let youtubeReady = false;
+
+let musicRequested = false;
+
+const SONG_PLACEHOLDER =
+  "PASTE_SPOTIFY_OR_YOUTUBE_LINK_HERE";
+
+
+musicTitle.textContent = SONG_TITLE;
+musicArtist.textContent = SONG_ARTIST;
+
+
+/* ==========================================
+   MUSIC URL DETECTION
+   ========================================== */
+
+function getMusicInformation(url) {
+
+  if (!url || url === SONG_PLACEHOLDER) {
+    return null;
+  }
+
+  try {
+
+    const parsed = new URL(url);
+
+    const host = parsed.hostname.toLowerCase();
+
+    // Spotify.
+    if (
+      host === "open.spotify.com" ||
+      host.endsWith(".spotify.com")
+    ) {
+
+      const match = parsed.pathname.match(
+        /\/(track|album|playlist|episode)\/([a-zA-Z0-9]+)/
+      );
+
+      if (!match) return null;
+
+      return {
+        type: "spotify",
+        uri: `spotify:${match[1]}:${match[2]}`
+      };
+
+    }
+
+    // YouTube.
+    if (
+      host.includes("youtube.com") ||
+      host === "youtu.be"
+    ) {
+
+      let videoId = null;
+
+      if (host === "youtu.be") {
+
+        videoId = parsed.pathname.slice(1);
+
+      } else {
+
+        videoId = parsed.searchParams.get("v");
+
+        if (!videoId && parsed.pathname.startsWith("/embed/")) {
+          videoId = parsed.pathname.split("/")[2];
+        }
+
+        if (!videoId && parsed.pathname.startsWith("/shorts/")) {
+          videoId = parsed.pathname.split("/")[2];
+        }
+
+      }
+
+      if (!videoId || !/^[\w-]{11}$/.test(videoId)) {
+        return null;
+      }
+
+      return {
+        type: "youtube",
+        videoId
+      };
+
+    }
+
+  } catch (error) {
+
+    return null;
+
+  }
+
+  return null;
+
+}
+
+
+const musicInformation = getMusicInformation(SONG_URL);
+
+if (musicInformation) {
+
+  musicType = musicInformation.type;
+
+} else {
+
+  console.info(
+    "Birthday music: Add a valid Spotify or YouTube link to SONG_URL in index.html."
+  );
+
+}
+
+
+/* ==========================================
+   MUSIC UI STATE
+   ========================================== */
+
+function setMusicPlaying(playing) {
+
+  musicPlaying = playing;
+
+  musicPlayer.classList.toggle("playing", playing);
+
+  musicToggle.setAttribute(
+    "aria-label",
+    playing ? "Pause music" : "Play music"
+  );
+
+  musicToggle.setAttribute(
+    "aria-pressed",
+    String(playing)
+  );
+
+}
+
+
+/* ==========================================
+   SPOTIFY INITIALIZATION
+
+   Spotify previews may play only 30 seconds
+   unless the viewer is logged in to Spotify.
+   YouTube is more reliable for full songs.
+   ========================================== */
+
+function initializeSpotify() {
+
+  if (
+    !musicInformation ||
+    musicInformation.type !== "spotify" ||
+    !window.SpotifyIframeApi
+  ) {
+    return;
+  }
+
+  window.SpotifyIframeApi.createController(
+    document.getElementById("music-embed"),
+    {
+      uri: musicInformation.uri,
+      width: "1",
+      height: "1"
+    },
+    controller => {
+
+      spotifyController = controller;
+
+      musicReady = true;
+
+      controller.addListener(
+        "playback_update",
+        event => {
+
+          const isPlaying = event.data.isPaused === false;
+
+          setMusicPlaying(isPlaying);
+
+        }
+      );
+
+      if (musicRequested) {
+        playMusic();
+      }
+
+    }
+  );
+
+}
+
+
+/* ==========================================
+   SPOTIFY API CALLBACK
+   ========================================== */
+
+window.onSpotifyIframeApiReady = function(api) {
+
+  window.SpotifyIframeApi = api;
+
+  initializeSpotify();
+
+};
+
+
+/* ==========================================
+   YOUTUBE INITIALIZATION
+   ========================================== */
+
+window.onYouTubeIframeAPIReady = function() {
+
+  if (
+    !musicInformation ||
+    musicInformation.type !== "youtube"
+  ) {
+    return;
+  }
+
+  youtubePlayer = new YT.Player(
+    document.getElementById("music-embed"),
+    {
+      width: "1",
+      height: "1",
+
+      videoId: musicInformation.videoId,
+
+      playerVars: {
+        autoplay: 0,
+        controls: 0,
+        playsinline: 1,
+        rel: 0
+      },
+
+      events: {
+
+        onReady: () => {
+
+          youtubeReady = true;
+
+          musicReady = true;
+
+          if (musicRequested) {
+            playMusic();
+          }
+
+        },
+
+        onStateChange: event => {
+
+          if (event.data === YT.PlayerState.PLAYING) {
+            setMusicPlaying(true);
+          }
+
+          if (
+            event.data === YT.PlayerState.PAUSED ||
+            event.data === YT.PlayerState.ENDED
+          ) {
+            setMusicPlaying(false);
+          }
+
+        },
+
+        onError: () => {
+
+          setMusicPlaying(false);
+
+          console.warn("The YouTube music player encountered an error.");
+
+        }
+
+      }
+
+    }
+  );
+
+};
+
+
+/* ==========================================
+   PLAY AND PAUSE
+   ========================================== */
+
+function playMusic() {
+
+  if (!musicInformation) return;
+
+  musicRequested = true;
+
+  if (!musicReady) return;
+
+  try {
+
+    if (musicType === "spotify" && spotifyController) {
+
+      spotifyController.play();
+
+      return;
+
+    }
+
+    if (musicType === "youtube" && youtubePlayer) {
+
+      youtubePlayer.playVideo();
+
+      return;
+
+    }
+
+  } catch (error) {
+
+    console.info("Music playback could not start yet.");
+
+    setMusicPlaying(false);
+
+  }
+
+}
+
+
+function pauseMusic() {
+
+  musicRequested = false;
+
+  try {
+
+    if (musicType === "spotify" && spotifyController) {
+
+      spotifyController.pause();
+
+    }
+
+    if (musicType === "youtube" && youtubePlayer) {
+
+      youtubePlayer.pauseVideo();
+
+    }
+
+  } catch (error) {
+
+    console.info("Music pause could not be completed.");
+
+  }
+
+  setMusicPlaying(false);
+
+}
+
+
+function startMusic() {
+
+  if (!musicInformation) return;
+
+  musicRequested = true;
+
+  playMusic();
+
+}
+
+
+musicToggle.addEventListener("click", () => {
+
+  if (!musicInformation) {
+
+    console.info(
+      "Please add a Spotify or YouTube link in SONG_URL."
+    );
+
+    return;
+
+  }
+
+  if (musicPlaying) {
+
+    pauseMusic();
+
+  } else {
+
+    startMusic();
+
+  }
+
+});
+
+
+/* ==========================================
+   INITIAL MUSIC API SETUP
+   ========================================== */
+
+if (musicInformation?.type === "spotify") {
+
+  // The Spotify API callback initializes the player.
+
+  if (window.SpotifyIframeApi) {
+    initializeSpotify();
+  }
+
+}
+
+
+/* ==========================================
+   RESIZE HANDLING
+   ========================================== */
+
+let resizeTimeout = null;
+
+window.addEventListener("resize", () => {
+
+  window.clearTimeout(resizeTimeout);
+
+  resizeTimeout = window.setTimeout(() => {
+
+    if (!bottleInitialized) return;
+
+    // Rebuild the physics world to match the new canvas size.
+    cancelAnimationFrame(renderFrame);
+
+    Composite.clear(engine.world, false);
+
+    Engine.clear(engine);
+
+    engine = Engine.create();
+
+    engine.gravity.y = 0.85;
+
+    getBottleDimensions();
+
+    createBottleWalls();
+
+    createPhotoBodies();
+
+    setupDragging();
+
+    animateBottle(performance.now());
+
+  }, 200);
+
+});
+
+
+/* ==========================================
+   CLEANUP
+   ========================================== */
+
+window.addEventListener("pagehide", () => {
+
+  if (renderFrame) {
+    cancelAnimationFrame(renderFrame);
+  }
+
+  if (engine) {
+    Engine.clear(engine);
+  }
+
+});
+
+
+// Prepare all image references.
+preparePhotos();
